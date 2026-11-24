@@ -15,5 +15,8 @@
   },
   "peerDependencies": {
     "typescript": "^7"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1"
   }
 }

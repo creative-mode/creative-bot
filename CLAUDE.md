@@ -28,12 +28,14 @@ Quando existirem scripts em `package.json`, preferir `bun run <script>`.
 ```
 src/
   index.ts  env.ts  config.ts  db.ts
+  server.ts               # Bun.serve + /healthz; cada módulo junta as suas rotas
+  discord/client.ts       # cliente discord.js (intents, logs do gateway)
   discord/gateway.ts      # interface PostGateway + implementação real
-  github/                 # signature, server, handlers, render
+  github/                 # signature, routes, handlers, render
   moderation/             # classifier, service, review
   onboarding/panel.ts
   linking/                # /vincular + OAuth
-  util/keyedLock.ts
+  util/keyedLock.ts  util/log.ts
 config/config.example.json
 test/
 ```

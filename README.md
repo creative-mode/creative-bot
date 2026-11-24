@@ -21,10 +21,19 @@ bun run test:bots    # testes dos scripts de CI (Node)
 
 ## Configuração
 
+### Arranque local
+
+```bash
+cp .env.example .env                                 # preencher tokens e segredos
+cp config/config.example.json config/config.json     # preencher os IDs do servidor
+bun run dev
+```
+
+No arranque, o bot valida o `.env` e o `config.json` e, se houver problemas, termina com a lista completa (por exemplo, `products[0].roleId: tem de ser um ID do Discord`). A base de dados SQLite é criada em `DATABASE_PATH` (por defeito, `data/bot.sqlite`). `GET /healthz` responde `200` com o estado da ligação ao Discord.
+
 Em construção. Ainda faltam:
 
-- variáveis de ambiente (`.env`, a partir de `.env.example`);
-- `config/config.json` (a partir de `config/config.example.json`);
+- descrição de cada variável de ambiente e de cada campo do `config.json`;
 - intents e permissões do bot no Discord Developer Portal;
 - configuração do webhook do GitHub.
 
