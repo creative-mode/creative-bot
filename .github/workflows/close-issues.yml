@@ -1,0 +1,30 @@
+name: Fechar issues
+
+# O GitHub só fecha issues com "Closes #n" em merges na branch por defeito (PRD).
+# Este workflow fecha-as quando o PR é integrado em DEV.
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - DEV
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  close-issues:
+    name: Fechar issues do PR
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    env:
+      DEV_BRANCH: DEV
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            await require('./.github/scripts/close-issues.cjs')({ github, context, core });

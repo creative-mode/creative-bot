@@ -172,3 +172,61 @@ test('promote: falha a criar o PR dá instrução clara', async () => {
   const { github } = mockPromote({ createFails: true });
   await assert.rejects(promote({ github, context: pctx, core: pcore }), /PROMOTE_TOKEN/);
 });
+
+// close-issues
+const closeIssues = require('./close-issues.cjs');
+const { issuesToClose } = closeIssues;
+const merged = { number: 17, merged: true, base: { ref: 'DEV' }, body: 'Closes #7' };
+const ci = { ownRepo: 'creative-mode/creative-bot', devBranch: 'DEV' };
+
+test('close-issues: PR integrado em DEV fecha as issues de Closes/Fixes/Resolves', () => {
+  assert.deepEqual(issuesToClose({ ...ci, pr: merged }), [7]);
+  assert.deepEqual(issuesToClose({ ...ci, pr: { ...merged, body: 'Fixes #5, #7 e resolves #5' } }), [5, 7]);
+});
+test('close-issues: Refs não fecha', () => assert.deepEqual(issuesToClose({ ...ci, pr: { ...merged, body: 'Refs #7' } }), []));
+test('close-issues: PR fechado sem merge não fecha', () => assert.deepEqual(issuesToClose({ ...ci, pr: { ...merged, merged: false } }), []));
+test('close-issues: só em DEV (promoções e outros destinos não fecham)', () => {
+  assert.deepEqual(issuesToClose({ ...ci, pr: { ...merged, base: { ref: 'QUA' } } }), []);
+  assert.deepEqual(issuesToClose({ ...ci, pr: { ...merged, base: { ref: 'PRD' } } }), []);
+});
+test('close-issues: issue de outro repositório é ignorada', () =>
+  assert.deepEqual(issuesToClose({ ...ci, pr: { ...merged, body: 'Closes creative-mode/kixi#7' } }), []));
+
+function mockClose(issues) {
+  const calls = [];
+  const github = {
+    rest: {
+      issues: {
+        get: async ({ issue_number }) => {
+          if (!(issue_number in issues)) throw new Error('Not Found');
+          return { data: issues[issue_number] };
+        },
+        createComment: async (a) => { calls.push(['comment', a.issue_number]); return {}; },
+        update: async (a) => { calls.push(['close', a.issue_number, a.state, a.state_reason]); return {}; },
+      },
+    },
+  };
+  return { github, calls };
+}
+async function runClose(pr, issues) {
+  process.env.DEV_BRANCH = 'DEV';
+  const { github, calls } = mockClose(issues);
+  const warnings = [];
+  const core = { info() {}, warning: (m) => warnings.push(m), setFailed(m) { throw new Error(m); } };
+  await closeIssues({ github, context: { repo: pctx.repo, payload: { pull_request: pr } }, core });
+  return { calls, warnings };
+}
+
+test('close-issues: comenta e fecha como concluída', async () => {
+  const { calls } = await runClose(merged, { 7: { state: 'open' } });
+  assert.deepEqual(calls, [['comment', 7], ['close', 7, 'closed', 'completed']]);
+});
+test('close-issues: ignora issues já fechadas e PRs', async () => {
+  const { calls } = await runClose({ ...merged, body: 'Closes #7, #8' }, { 7: { state: 'closed' }, 8: { state: 'open', pull_request: {} } });
+  assert.deepEqual(calls, []);
+});
+test('close-issues: issue inexistente dá aviso e não impede as outras', async () => {
+  const { calls, warnings } = await runClose({ ...merged, body: 'Closes #99, #7' }, { 7: { state: 'open' } });
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(calls, [['comment', 7], ['close', 7, 'closed', 'completed']]);
+});
