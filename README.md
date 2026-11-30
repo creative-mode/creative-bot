@@ -61,7 +61,30 @@ Para confirmar: com **View Server As Role** (em Server Settings → Roles), esco
 
 ## Testes manuais
 
-Em construção. Os critérios de aceitação que não forem cobertos por testes automáticos vão ser descritos aqui, marco a marco.
+Os critérios de aceitação que não são cobertos por testes automáticos ficam descritos aqui, marco a marco.
+
+### Marco 1: gateway do Discord ligado 24 horas no Bun
+
+Decide se o projecto fica no Bun (issue #8).
+
+1. Arrancar o bot e guardar o log num ficheiro:
+
+   ```bash
+   bun run start 2>&1 | tee data/gateway-24h.log
+   ```
+
+2. Confirmar em `GET /healthz` que `discord` é `ready` e que `gateway.sessions` é `1`:
+
+   ```bash
+   curl -s localhost:3000/healthz
+   ```
+
+3. Forçar uma queda de rede de 1 a 2 minutos, por exemplo com `nmcli networking off` e depois `nmcli networking on` (ou desligando o Wi-Fi).
+4. No log, esperar por `desligado` e `a reconectar`, seguidos de `retomado` ou `pronto (nova sessão)`. Em `/healthz`, `discord` volta a `ready` e `disconnects` sobe.
+5. Deixar o bot ligado 24 horas sem mexer. No fim, `gateway.uptimeSeconds` tem de ser pelo menos `86400`, o processo não pode ter terminado e `discord` tem de estar `ready`.
+6. Registar na issue o `/healthz` final e as linhas `Discord:` do log (`grep Discord: data/gateway-24h.log`).
+
+Passa se o bot recuperar sozinho de todas as quedas. Se ficar preso em `connecting` ou o processo terminar, o projecto recua para Node (`PLANO.md`, secção 9).
 
 ## CI/CD
 
