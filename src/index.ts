@@ -5,6 +5,8 @@ import { openDatabase } from "./db.ts";
 import { createDiscordClient } from "./discord/client.ts";
 import { GatewayStats } from "./discord/gatewayStats.ts";
 import { EnvError, loadEnv, moderationEnabled } from "./env.ts";
+import { DeliveryStore } from "./github/deliveries.ts";
+import { createGithubWebhook } from "./github/routes.ts";
 import { startServer } from "./server.ts";
 import { log } from "./util/log.ts";
 
@@ -24,8 +26,28 @@ async function main(): Promise<void> {
   const gateway = new GatewayStats();
   const client = createDiscordClient(config.guildId, gateway);
 
+  const deliveries = new DeliveryStore(db);
+  const purgeDeliveries = () => {
+    const purged = deliveries.purge();
+    if (purged > 0) log.info(`GitHub: ${purged} entregas com mais de 7 dias apagadas.`);
+  };
+  purgeDeliveries();
+  setInterval(purgeDeliveries, 24 * 60 * 60 * 1000).unref();
+
+  const github = createGithubWebhook({
+    secret: env.githubWebhookSecret,
+    config,
+    deliveries,
+    // Messages in the product channel come with issue #10.
+    handle: async ({ name, payload, product }) => {
+      const action = typeof payload.action === "string" ? payload.action : "?";
+      log.info(`GitHub: ${name}.${action} recebido para o produto ${product.id}.`);
+    },
+  });
+
   const server = startServer({
     port: env.port,
+    routes: github.routes,
     health: () => ({
       discord: client.isReady() ? "ready" : "connecting",
       gateway: { pingMs: client.ws.ping, ...gateway.snapshot() },
@@ -39,6 +61,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     log.info(`${signal} recebido, a encerrar.`);
     await server.stop();
+    await github.idle();
     await client.destroy();
     db.close();
     process.exit(0);
