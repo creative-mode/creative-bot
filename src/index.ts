@@ -3,6 +3,7 @@
 import { ConfigError, loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
 import { createDiscordClient } from "./discord/client.ts";
+import { GatewayStats } from "./discord/gatewayStats.ts";
 import { EnvError, loadEnv, moderationEnabled } from "./env.ts";
 import { startServer } from "./server.ts";
 import { log } from "./util/log.ts";
@@ -20,11 +21,15 @@ async function main(): Promise<void> {
   const db = openDatabase(env.databasePath);
   log.info(`Base de dados aberta em ${env.databasePath}.`);
 
-  const client = createDiscordClient(config.guildId);
+  const gateway = new GatewayStats();
+  const client = createDiscordClient(config.guildId, gateway);
 
   const server = startServer({
     port: env.port,
-    health: () => ({ discord: client.isReady() ? "ready" : "connecting" }),
+    health: () => ({
+      discord: client.isReady() ? "ready" : "connecting",
+      gateway: { pingMs: client.ws.ping, ...gateway.snapshot() },
+    }),
   });
   log.info(`Servidor HTTP a ouvir na porta ${server.port}.`);
 

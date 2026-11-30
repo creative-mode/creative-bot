@@ -4,6 +4,7 @@ import type { Server } from "bun";
 
 export interface Health {
   discord: "connecting" | "ready";
+  [component: string]: unknown;
 }
 
 export type Routes = Record<string, ((req: Request) => Response | Promise<Response>) | Record<string, (req: Request) => Response | Promise<Response>>>;
