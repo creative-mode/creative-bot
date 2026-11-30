@@ -1,0 +1,17 @@
+{
+  "action": "opened",
+  "issue": {
+    "id": 1000000041,
+    "number": 41,
+    "html_url": "https://github.com/creative-mode/produto-x/issues/41",
+    "state": "open",
+    "state_reason": null,
+    "title": "Exportar relatórios em PDF",
+    "body": "Os gestores precisam de descarregar os relatórios em PDF.",
+    "user": { "login": "gestor", "id": 1003, "html_url": "https://github.com/gestor" },
+    "assignees": [],
+    "labels": [{ "name": "enhancement", "color": "a2eeef" }]
+  },
+  "repository": { "id": 2000000001, "full_name": "creative-mode/produto-x", "html_url": "https://github.com/creative-mode/produto-x" },
+  "sender": { "login": "gestor", "id": 1003, "html_url": "https://github.com/gestor" }
+}

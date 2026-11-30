@@ -31,13 +31,14 @@ src/
   server.ts               # Bun.serve + /healthz; cada módulo junta as suas rotas
   discord/client.ts       # cliente discord.js (intents, logs do gateway)
   discord/gateway.ts      # interface PostGateway + implementação real
-  github/                 # signature, routes, handlers, render
+  github/                 # signature, deliveries (dedupe), routes, handlers, render
   moderation/             # classifier, service, review
   onboarding/panel.ts
   linking/                # /vincular + OAuth
   util/keyedLock.ts  util/log.ts
 config/config.example.json
-test/
+scripts/send-webhook.ts   # envia payloads de exemplo assinados (bun run webhook:send)
+test/                     # fixtures/github/: payloads de exemplo
 ```
 
 ## Regras que não se quebram

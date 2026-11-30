@@ -17,6 +17,7 @@ bun run dev          # desenvolvimento, com recarga automática
 bun run test         # testes
 bun run typecheck    # verificação de tipos
 bun run test:bots    # testes dos scripts de CI (Node)
+bun run webhook:send # enviar um webhook do GitHub assinado ao bot local (ver «Testes manuais»)
 ```
 
 ## Configuração
@@ -34,8 +35,20 @@ No arranque, o bot valida o `.env` e o `config.json` e, se houver problemas, ter
 Em construção. Ainda faltam:
 
 - descrição de cada variável de ambiente e de cada campo do `config.json`;
-- intents e permissões do bot no Discord Developer Portal;
-- configuração do webhook do GitHub.
+- intents e permissões do bot no Discord Developer Portal.
+
+### Webhook do GitHub
+
+Em cada repositório listado em `products[].repos` (ou uma vez na organização), em **Settings** → **Webhooks** → **Add webhook**:
+
+1. **Payload URL**: `<PUBLIC_BASE_URL>/webhooks/github`, por exemplo `https://bot.exemplo.ao/webhooks/github`.
+2. **Content type**: `application/json`.
+3. **Secret**: o mesmo valor de `GITHUB_WEBHOOK_SECRET` no `.env`. Gerar com `openssl rand -hex 32`.
+4. **Which events**: «Let me select individual events» → **Issues**, **Pull requests** e **Pull request reviews**.
+
+O GitHub envia logo um `ping`; em **Recent Deliveries** deve aparecer `200`. As restantes entregas recebem `202`; um `401` quer dizer que o segredo não coincide. Repositórios que não estejam em `config.json` são ignorados.
+
+Se uma entrega falhar no bot, o **Redeliver** do GitHub volta a processá-la. Uma entrega já processada não é repetida.
 
 ### OAuth2 do `/vincular`
 
@@ -85,6 +98,20 @@ Decide se o projecto fica no Bun (issue #8).
 6. Registar na issue o `/healthz` final e as linhas `Discord:` do log (`grep Discord: data/gateway-24h.log`).
 
 Passa se o bot recuperar sozinho de todas as quedas. Se ficar preso em `connecting` ou o processo terminar, o projecto recua para Node (`PLANO.md`, secção 9).
+
+### Marco 2: webhook do GitHub em local
+
+Com o bot a correr (`bun run dev`), o script `webhook:send` assina um payload de exemplo com `GITHUB_WEBHOOK_SECRET` e envia-o para `/webhooks/github`:
+
+```bash
+bun run webhook:send pull_request test/fixtures/github/pull_request.opened.json                 # 202 Accepted
+bun run webhook:send pull_request test/fixtures/github/pull_request.opened.json --delivery d-1  # 202 Accepted
+bun run webhook:send pull_request test/fixtures/github/pull_request.opened.json --delivery d-1  # 202 Duplicate delivery
+bun run webhook:send issues test/fixtures/github/issues.opened.json --repo outro/repo           # 202 Ignored repository
+GITHUB_WEBHOOK_SECRET=errado bun run webhook:send issues test/fixtures/github/issues.opened.json # 401 Invalid signature
+```
+
+Os payloads usam `creative-mode/produto-x`; para outro repositório do `config.json`, passar `--repo dono/repo`. `--url` muda o endereço do bot (por defeito, `http://localhost:$PORT`).
 
 ## CI/CD
 

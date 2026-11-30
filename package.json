@@ -8,7 +8,8 @@
     "dev": "bun --watch src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "test:bots": "node --test .github/scripts/bots.test.cjs"
+    "test:bots": "node --test .github/scripts/bots.test.cjs",
+    "webhook:send": "bun run scripts/send-webhook.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.4"
