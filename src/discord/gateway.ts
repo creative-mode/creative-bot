@@ -1,7 +1,7 @@
 // PostGateway: the only way event logic talks to Discord, so it can be tested with a fake.
 // No message pings anyone unless its user IDs are listed in `pingUserIds`.
 
-import { DiscordAPIError, RESTJSONErrorCodes, type APIEmbed, type Client, type MessageCreateOptions } from "discord.js";
+import { DiscordAPIError, MessageFlags, RESTJSONErrorCodes, type APIEmbed, type Client, type MessageCreateOptions } from "discord.js";
 
 export interface OutgoingMessage {
   content?: string;
@@ -15,7 +15,7 @@ export interface PostGateway {
   send(channelId: string, message: OutgoingMessage): Promise<string>;
   /** Edits a message. Returns false if it no longer exists (deleted). */
   edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<boolean>;
-  /** Replies to a message; if it no longer exists, sends a plain message instead (failIfNotExists: false). */
+  /** Replies to a message, without link previews; if it no longer exists, sends a plain message instead (failIfNotExists: false). */
   reply(channelId: string, messageId: string, message: OutgoingMessage): Promise<string>;
 }
 
@@ -57,6 +57,8 @@ export class DiscordGateway implements PostGateway {
     const sent = await (await this.channel(channelId)).send({
       ...options(message),
       reply: { messageReference: messageId, failIfNotExists: false },
+      // Replies are short texts with profile links: no link previews under them.
+      flags: MessageFlags.SuppressEmbeds,
     });
     return sent.id;
   }
