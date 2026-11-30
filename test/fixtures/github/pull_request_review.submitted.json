@@ -1,0 +1,68 @@
+{
+  "action": "submitted",
+  "number": 42,
+  "pull_request": {
+    "id": 1000000042,
+    "number": 42,
+    "html_url": "https://github.com/creative-mode/produto-x/pull/42",
+    "state": "open",
+    "draft": false,
+    "merged": false,
+    "title": "feat: exportar relatórios em PDF",
+    "body": "<!-- template -->\nAcrescenta a exportação de relatórios em PDF.\n\nCloses #41",
+    "user": {
+      "login": "autora",
+      "id": 1001,
+      "html_url": "https://github.com/autora"
+    },
+    "assignees": [
+      {
+        "login": "autora",
+        "id": 1001,
+        "html_url": "https://github.com/autora"
+      }
+    ],
+    "requested_reviewers": [
+      {
+        "login": "revisor",
+        "id": 1002,
+        "html_url": "https://github.com/revisor"
+      }
+    ],
+    "requested_teams": [],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "a2eeef"
+      }
+    ],
+    "head": {
+      "ref": "feature/41-exportar-pdf"
+    },
+    "base": {
+      "ref": "DEV"
+    },
+    "additions": 120,
+    "deletions": 8,
+    "changed_files": 5
+  },
+  "repository": {
+    "id": 2000000001,
+    "full_name": "creative-mode/produto-x",
+    "html_url": "https://github.com/creative-mode/produto-x"
+  },
+  "sender": {
+    "login": "revisor",
+    "id": 1002,
+    "html_url": "https://github.com/revisor"
+  },
+  "review": {
+    "state": "approved",
+    "body": null,
+    "user": {
+      "login": "revisor",
+      "id": 1002,
+      "html_url": "https://github.com/revisor"
+    }
+  }
+}

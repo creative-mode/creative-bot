@@ -113,6 +113,23 @@ GITHUB_WEBHOOK_SECRET=errado bun run webhook:send issues test/fixtures/github/is
 
 Os payloads usam `creative-mode/produto-x`; para outro repositório do `config.json`, passar `--repo dono/repo`. `--url` muda o endereço do bot (por defeito, `http://localhost:$PORT`).
 
+Mensagens no canal do produto (`githubChannelId`), com o bot ligado ao Discord:
+
+```bash
+F=test/fixtures/github
+bun run webhook:send pull_request $F/pull_request.opened.json                  # 1 mensagem com a PR
+bun run webhook:send pull_request $F/pull_request.review_requested.json        # resposta com o pedido de review
+bun run webhook:send pull_request_review $F/pull_request_review.submitted.json # resposta «aprovou»
+bun run webhook:send pull_request $F/pull_request.closed.json                  # a mensagem passa a «Merged» + resposta
+bun run webhook:send issues $F/issues.opened.json                              # 1 mensagem com a issue
+```
+
+Verificar:
+
+- há **uma** mensagem por PR e por issue; os eventos seguintes editam-na e respondem-lhe;
+- o pedido de review só notifica o reviewer se ele estiver vinculado (`github_links`); quem não está vinculado aparece como link para o perfil e não é notificado;
+- apagar a mensagem da PR no Discord e reenviar `pull_request.closed.json`: o bot envia uma mensagem nova.
+
 ## CI/CD
 
 Fluxo: `issue → branch → PR para DEV → DEV → QUA → PRD`. `PRD` é a branch de release.
