@@ -1,0 +1,39 @@
+{
+  "guildId": "100000000000000000",
+  "products": [
+    {
+      "id": "produto-x",
+      "name": "Produto X",
+      "roleId": "100000000000000001",
+      "repos": ["creative-mode/produto-x", "creative-mode/produto-x-frontend"],
+      "githubChannelId": "100000000000000002",
+      "watchedChannels": [
+        {
+          "channelId": "100000000000000003",
+          "purpose": "Discussão técnica e dúvidas de uso do Produto X"
+        }
+      ]
+    }
+  ],
+  "moderation": {
+    "dryRun": true,
+    "logChannelId": "100000000000000010",
+    "moderatorRoleId": "100000000000000011",
+    "timeoutMinutes": 10,
+    "strikeWindowDays": 14,
+    "strikeCooldownSeconds": 300,
+    "minConfidence": 0.8,
+    "minMessageLength": 15,
+    "contextMessages": 5
+  },
+  "onboarding": {
+    "welcomeChannelId": "100000000000000020",
+    "newMemberRoleId": "100000000000000021",
+    "memberRoleId": "100000000000000022",
+    "rules": [
+      "Sê respeitoso com toda a gente.",
+      "Mantém as conversas no tema de cada canal.",
+      "As mensagens dos canais vigiados são analisadas automaticamente (API da Anthropic) para detectar conversas fora do tema."
+    ]
+  }
+}
