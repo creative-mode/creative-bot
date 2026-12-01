@@ -2,6 +2,7 @@
 
 import { ConfigError, loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
+import { Events, MessageFlags } from "discord.js";
 import { createDiscordClient } from "./discord/client.ts";
 import { DiscordGateway } from "./discord/gateway.ts";
 import { GatewayStats } from "./discord/gatewayStats.ts";
@@ -10,7 +11,11 @@ import { DeliveryStore } from "./github/deliveries.ts";
 import { createGithubHandler } from "./github/handlers.ts";
 import { GithubMessageStore } from "./github/messages.ts";
 import { createGithubWebhook } from "./github/routes.ts";
+import { createLinkingAnswers, handleLinkingCommand, LINKING_COMMANDS } from "./linking/commands.ts";
 import { GithubLinks } from "./linking/links.ts";
+import { createDiscordOAuth, githubUserByLogin } from "./linking/oauth.ts";
+import { CALLBACK_PATH, linkingRoutes } from "./linking/routes.ts";
+import { OAuthStates } from "./linking/states.ts";
 import { startServer } from "./server.ts";
 import { log } from "./util/log.ts";
 
@@ -38,6 +43,40 @@ async function main(): Promise<void> {
   purgeDeliveries();
   setInterval(purgeDeliveries, 24 * 60 * 60 * 1000).unref();
 
+  const links = new GithubLinks(db);
+  const states = new OAuthStates(db);
+  const purgeStates = () => states.purge();
+  purgeStates();
+  setInterval(purgeStates, 60 * 60 * 1000).unref();
+
+  const linking = createLinkingAnswers({ states, links, publicBaseUrl: env.publicBaseUrl, githubUser: (login) => githubUserByLogin(login) });
+  const oauth = createDiscordOAuth({
+    clientId: env.discordClientId,
+    clientSecret: env.discordClientSecret,
+    redirectUri: `${env.publicBaseUrl}${CALLBACK_PATH}`,
+  });
+
+  // Slash commands are registered per guild, so changes show up at once.
+  client.once(Events.ClientReady, async (ready) => {
+    try {
+      await ready.application.commands.set(LINKING_COMMANDS, config.guildId);
+      log.info(`Discord: ${LINKING_COMMANDS.length} comandos registados no servidor.`);
+    } catch (error) {
+      log.error("Discord: falha ao registar os comandos.", error);
+    }
+  });
+  client.on(Events.InteractionCreate, async (interaction) => {
+    if (!interaction.isChatInputCommand()) return;
+    try {
+      await handleLinkingCommand(interaction, linking);
+    } catch (error) {
+      log.error(`Discord: falha no comando /${interaction.commandName}.`, error);
+      const content = "Algo correu mal. Tenta outra vez daqui a pouco.";
+      if (interaction.deferred || interaction.replied) await interaction.editReply({ content }).catch(() => undefined);
+      else await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+    }
+  });
+
   const github = createGithubWebhook({
     secret: env.githubWebhookSecret,
     config,
@@ -45,13 +84,13 @@ async function main(): Promise<void> {
     handle: createGithubHandler({
       gateway: new DiscordGateway(client),
       messages: new GithubMessageStore(db),
-      links: new GithubLinks(db),
+      links,
     }),
   });
 
   const server = startServer({
     port: env.port,
-    routes: github.routes,
+    routes: { ...github.routes, ...linkingRoutes({ states, links, oauth }) },
     health: () => ({
       discord: client.isReady() ? "ready" : "connecting",
       gateway: { pingMs: client.ws.ping, ...gateway.snapshot() },
