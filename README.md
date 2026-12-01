@@ -155,6 +155,22 @@ Pré-requisitos: o redirect `<PUBLIC_BASE_URL>/vincular/callback` registado no D
 6. `/desvincular` e `/vincular ver`: já não há conta ligada.
 7. Com um administrador, `/vincular-admin` com um login que exista (fica ligado) e com um que não exista (erro, nada guardado).
 
+### Marco 4: onboarding
+
+Pré-requisitos:
+
+- cargos «Novo», «Membro» e um por produto, com os IDs em `onboarding.newMemberRoleId`, `onboarding.memberRoleId` e `products[].roleId`;
+- o canal de boas-vindas em `onboarding.welcomeChannelId`;
+- as permissões de «Permissões dos canais de cada produto» aplicadas, e o bot com **Gerir cargos**, com o seu cargo acima dos outros;
+- uma segunda conta do Discord para entrar no servidor.
+
+1. Entrar no servidor com a segunda conta. Recebe o cargo «Novo», e no canal de boas-vindas aparece o painel com a menção, as regras, o menu de produtos e o botão «Aceito as regras».
+2. Com outra conta, mexer no menu ou no botão desse painel: resposta «Este painel é de outro membro», visível só para quem clicou.
+3. Com a conta nova, carregar em «Aceito as regras» sem escolher nada: pede pelo menos um produto.
+4. Escolher um produto: o painel mantém a escolha marcada. Reiniciar o bot e confirmar que o painel continua a funcionar.
+5. Carregar em «Aceito as regras». O painel passa a uma mensagem final sem menu nem botão, e a conta fica com o cargo do produto e «Membro», sem «Novo».
+6. Com a conta nova, confirmar que só aparecem os canais do produto escolhido.
+
 ## CI/CD
 
 Fluxo: `issue → branch → PR para DEV → DEV → QUA → PRD`. `PRD` é a branch de release.

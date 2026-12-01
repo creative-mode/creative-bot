@@ -16,6 +16,9 @@ import { GithubLinks } from "./linking/links.ts";
 import { createDiscordOAuth, githubUserByLogin } from "./linking/oauth.ts";
 import { CALLBACK_PATH, linkingRoutes } from "./linking/routes.ts";
 import { OAuthStates } from "./linking/states.ts";
+import { handleOnboardingInteraction, onMemberJoined } from "./onboarding/discord.ts";
+import { createOnboardingFlow } from "./onboarding/panel.ts";
+import { OnboardingStore } from "./onboarding/store.ts";
 import { startServer } from "./server.ts";
 import { log } from "./util/log.ts";
 
@@ -65,7 +68,24 @@ async function main(): Promise<void> {
       log.error("Discord: falha ao registar os comandos.", error);
     }
   });
+  const onboarding = createOnboardingFlow(new OnboardingStore(db), config.onboarding, config.products);
+  client.on(Events.GuildMemberAdd, (member) => {
+    if (member.guild.id !== config.guildId) return;
+    onMemberJoined(member, onboarding, config.onboarding).catch((error) => log.error(`Onboarding: falha com ${member.id}.`, error));
+  });
+
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.isStringSelectMenu() || interaction.isButton()) {
+      try {
+        await handleOnboardingInteraction(interaction, onboarding);
+      } catch (error) {
+        log.error(`Onboarding: falha na interacção ${interaction.customId}.`, error);
+        const content = "Algo correu mal. Tenta outra vez daqui a pouco.";
+        if (interaction.deferred || interaction.replied) await interaction.followUp({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+        else await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
+      }
+      return;
+    }
     if (!interaction.isChatInputCommand()) return;
     try {
       await handleLinkingCommand(interaction, linking);
