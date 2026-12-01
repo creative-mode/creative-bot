@@ -58,6 +58,19 @@ No [Discord Developer Portal](https://discord.com/developers/applications), na a
 2. O endereço tem de coincidir **exactamente** com o que o bot envia: mesmo protocolo, mesmo domínio, sem `/` no fim. Se não coincidir, o Discord recusa o consentimento com `Invalid OAuth2 redirect_uri`.
 3. Copiar o **Client ID** e o **Client Secret** para `DISCORD_CLIENT_ID` e `DISCORD_CLIENT_SECRET` no `.env`.
 
+Para testar em local, com `PUBLIC_BASE_URL=http://localhost:3000`, acrescentar também `http://localhost:3000/vincular/callback`. O Discord aceita vários redirects.
+
+Comandos (registados no servidor do `guildId` a cada arranque):
+
+| Comando | Quem | O que faz |
+| --- | --- | --- |
+| `/vincular iniciar` | todos | Link pessoal, de uso único e válido 10 minutos, para ligar a conta do GitHub do perfil do Discord. |
+| `/vincular ver` | todos | Mostra a conta do GitHub ligada. |
+| `/desvincular` | todos | Desliga a conta do GitHub. |
+| `/vincular-admin utilizador login` | administradores | Liga um membro a um login do GitHub sem OAuth, para quem não tem o GitHub ligado ao perfil. |
+
+O link só funciona para a conta do Discord que o pediu: se for aberto e autorizado por outra conta, o bot recusa e não guarda nada.
+
 ### Permissões dos canais de cada produto
 
 O bot só atribui cargos. Quem decide o que cada membro vê são as permissões dos canais, que se configuram à mão no Discord:
@@ -129,6 +142,18 @@ Verificar:
 - há **uma** mensagem por PR e por issue; os eventos seguintes editam-na e respondem-lhe;
 - o pedido de review só notifica o reviewer se ele estiver vinculado (`github_links`); quem não está vinculado aparece como link para o perfil e não é notificado;
 - apagar a mensagem da PR no Discord e reenviar `pull_request.closed.json`: o bot envia uma mensagem nova.
+
+### Marco 3: `/vincular`
+
+Pré-requisitos: o redirect `<PUBLIC_BASE_URL>/vincular/callback` registado no Developer Portal e uma conta do GitHub ligada ao perfil do Discord (Definições do utilizador → Ligações).
+
+1. Arrancar o bot. O log mostra `Discord: 3 comandos registados no servidor.`
+2. No Discord, `/vincular iniciar`: a resposta só é visível para quem a pediu e traz um link.
+3. Abrir o link e autorizar. A página mostra «Conta vinculada» com o login do GitHub. Isto confirma que a ligação `github` do Discord traz o ID numérico (ponto 3 do `CLAUDE.md`); se não trouxer, o log mostra `formato inesperado`.
+4. Abrir o mesmo link outra vez: «Link inválido ou expirado».
+5. `/vincular ver` mostra a conta. Enviar um webhook de uma PR cujo autor seja essa conta: «Quem fez» passa a `@membro` em vez do link para o perfil.
+6. `/desvincular` e `/vincular ver`: já não há conta ligada.
+7. Com um administrador, `/vincular-admin` com um login que exista (fica ligado) e com um que não exista (erro, nada guardado).
 
 ## CI/CD
 
