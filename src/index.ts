@@ -3,10 +3,14 @@
 import { ConfigError, loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
 import { createDiscordClient } from "./discord/client.ts";
+import { DiscordGateway } from "./discord/gateway.ts";
 import { GatewayStats } from "./discord/gatewayStats.ts";
 import { EnvError, loadEnv, moderationEnabled } from "./env.ts";
 import { DeliveryStore } from "./github/deliveries.ts";
+import { createGithubHandler } from "./github/handlers.ts";
+import { GithubMessageStore } from "./github/messages.ts";
 import { createGithubWebhook } from "./github/routes.ts";
+import { GithubLinks } from "./linking/links.ts";
 import { startServer } from "./server.ts";
 import { log } from "./util/log.ts";
 
@@ -38,11 +42,11 @@ async function main(): Promise<void> {
     secret: env.githubWebhookSecret,
     config,
     deliveries,
-    // Messages in the product channel come with issue #10.
-    handle: async ({ name, payload, product }) => {
-      const action = typeof payload.action === "string" ? payload.action : "?";
-      log.info(`GitHub: ${name}.${action} recebido para o produto ${product.id}.`);
-    },
+    handle: createGithubHandler({
+      gateway: new DiscordGateway(client),
+      messages: new GithubMessageStore(db),
+      links: new GithubLinks(db),
+    }),
   });
 
   const server = startServer({
