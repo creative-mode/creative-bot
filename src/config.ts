@@ -63,7 +63,7 @@ const MODERATION_DEFAULTS = {
   dryRun: true,
   timeoutMinutes: 10,
   strikeWindowDays: 14,
-  strikeCooldownSeconds: 300,
+  strikeCooldownSeconds: 90,
   minConfidence: 0.8,
   minMessageLength: 15,
   contextMessages: 5,

@@ -26,7 +26,7 @@ describe("loadEnv", () => {
     expect(env.port).toBe(3000);
     expect(env.configPath).toBe("config/config.json");
     expect(env.databasePath).toBe("data/bot.sqlite");
-    expect(env.anthropicApiKey).toBeUndefined();
+    expect(env.classifierModels).toEqual([]);
     expect(moderationEnabled(env)).toBe(false);
   });
 
@@ -56,8 +56,14 @@ describe("loadEnv", () => {
     throw new Error("expected EnvError");
   });
 
-  test("moderation needs both the API key and the model", () => {
-    expect(moderationEnabled(loadEnv({ ...base, ANTHROPIC_API_KEY: "k" }))).toBe(false);
-    expect(moderationEnabled(loadEnv({ ...base, ANTHROPIC_API_KEY: "k", CLASSIFIER_MODEL: "m" }))).toBe(true);
+  test("moderation needs the classifier URL, key and model", () => {
+    const classifier = { CLASSIFIER_BASE_URL: "https://openrouter.ai/api/v1/", CLASSIFIER_API_KEY: "k", CLASSIFIER_MODEL: " a/b:free , c/d ,," };
+    const env = loadEnv({ ...base, ...classifier });
+    expect(moderationEnabled(env)).toBe(true);
+    expect(env.classifierBaseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(env.classifierModels).toEqual(["a/b:free", "c/d"]);
+    expect(moderationEnabled(loadEnv({ ...base, ...classifier, CLASSIFIER_API_KEY: "" }))).toBe(false);
+    expect(moderationEnabled(loadEnv({ ...base, ...classifier, CLASSIFIER_MODEL: " , " }))).toBe(false);
+    expect(problems({ ...base, CLASSIFIER_BASE_URL: "openrouter.ai" })).toHaveLength(1);
   });
 });

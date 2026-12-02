@@ -21,7 +21,7 @@ Fora do âmbito: som cómico nas notificações (removido por decisão do Dizono
 | Servidor HTTP | `Bun.serve` (sem Express nem Elysia; há 3 rotas) |
 | Base de dados | `bun:sqlite` (embutido) |
 | Testes | `bun test` |
-| Classificador | API da Anthropic, modelo Haiku (configurável por env) |
+| Classificador | SDK `openai` contra uma API compatível (OpenRouter, Hugging Face…); URL, chave e modelo por env |
 | Moderação | Escalonada: aviso → timeout → cartão para moderador (ban só com clique). **Começa em modo de ensaio** |
 | Mapa GitHub → Discord | Comando `/vincular` (ver 6.4) |
 | Deploy / Dockerfile | Fora deste plano; trata o Claude Code |
@@ -36,7 +36,7 @@ Bun.serve ──► /webhooks/github   (HMAC, dedupe, 202 imediato)
           └─► /vincular/*        (callback OAuth2 do Discord)
 discord.js Client ──► eventos: messageCreate, guildMemberAdd, interactionCreate
 bun:sqlite  ──► estado
-Anthropic API ──► classificação fora-do-tema
+API compatível com OpenAI ──► classificação fora-do-tema
 ```
 
 Estrutura sugerida:
@@ -85,7 +85,7 @@ test/
     "moderatorRoleId": "…",
     "timeoutMinutes": 10,
     "strikeWindowDays": 14,
-    "strikeCooldownSeconds": 300,
+    "strikeCooldownSeconds": 90,
     "minConfidence": 0.8,
     "minMessageLength": 15,
     "contextMessages": 5
@@ -99,8 +99,8 @@ test/
 }
 ```
 
-Variáveis de ambiente: `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `PUBLIC_BASE_URL`, `GITHUB_WEBHOOK_SECRET`, `ANTHROPIC_API_KEY`, `CLASSIFIER_MODEL`, `PORT`, `CONFIG_PATH`, `DATABASE_PATH`.
-Sem `ANTHROPIC_API_KEY`, a moderação fica desligada com aviso no arranque.
+Variáveis de ambiente: `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `PUBLIC_BASE_URL`, `GITHUB_WEBHOOK_SECRET`, `CLASSIFIER_BASE_URL`, `CLASSIFIER_API_KEY`, `CLASSIFIER_MODEL`, `PORT`, `CONFIG_PATH`, `DATABASE_PATH`.
+Se faltar alguma das três variáveis do classificador, a moderação fica desligada com aviso no arranque. `CLASSIFIER_MODEL` não tem valor por defeito (os IDs dos modelos gratuitos mudam) e aceita vários modelos separados por vírgula, tentados por ordem.
 
 ## 5. Base de dados (SQLite)
 
@@ -137,11 +137,12 @@ Sem `ANTHROPIC_API_KEY`, a moderação fica desligada com aviso no arranque.
 
 **Detecção** (`messageCreate`): ignorar DMs, bots, canais não vigiados, mensagens curtas, e membros moderadores (cargo de moderação ou `ManageMessages`). Se o utilizador acabou de receber um strike (cooldown), saltar a classificação para poupar custo.
 
-**Classificador** (Haiku, *tool use* forçado):
+**Classificador** (modelo configurável, resposta em JSON validada em código):
 - Entrada: finalidade do canal + últimas N mensagens como contexto + a mensagem a avaliar.
 - Saída: `off_topic: boolean`, `confidence: 0–1`, `category`, `reason`.
 - O texto dos utilizadores é **dados não confiáveis**: ir dentro de tags, com instrução explícita de ignorar ordens contidas nas mensagens (injecção de prompt).
 - Ser **tolerante**: cumprimentos, humor curto e respostas naturais ao contexto são no tema. Só sinaliza desvios claros (ex.: namoro, política, assuntos pessoais longos).
+- Pede `response_format` com esquema JSON; se o modelo o recusar, fica só a instrução no prompt. Uma resposta inválida conta como erro.
 - Em erro da API: tratar como no tema (falha aberta) e registar.
 
 **Escalonamento** (strikes dos últimos `strikeWindowDays`, com `strikeCooldownSeconds` entre strikes):
@@ -192,7 +193,7 @@ Proposta (a confirmar no teste inicial): usar o OAuth2 do Discord com os scopes 
 - Verificar sempre a assinatura antes de processar; comparar em tempo constante.
 - Nunca registar tokens nem o corpo completo dos webhooks.
 - `state` do OAuth: aleatório, de uso único, com expiração curta.
-- As mensagens dos canais vigiados são enviadas à API da Anthropic para classificação: avisar isto nas regras do servidor.
+- As mensagens dos canais vigiados são enviadas ao fornecedor do classificador: avisar isto nas regras do servidor. Vários fornecedores de modelos gratuitos guardam os prompts ou treinam com eles; escolher um que não o faça se houver dados de clientes nos canais.
 - Ban nunca é automático.
 
 ## 9. Marcos
