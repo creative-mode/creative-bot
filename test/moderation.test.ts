@@ -131,13 +131,13 @@ describe("moderation service (dry run)", () => {
     classifier.answer = OFF;
     await service.handle(message());
 
-    clock += 60_000; // inside the 300 s cooldown
+    clock += 30_000; // inside the 90 s cooldown
     expect(await service.handle(message())).toEqual({ kind: "cooldown" });
     expect(classifier.calls).toHaveLength(1);
 
-    clock += 300_000;
+    clock += 90_000;
     await service.handle(message());
-    clock += 300_000;
+    clock += 90_000;
     await service.handle(message());
     expect(gateway.sent.map((s) => s.message.content!.split(" <@")[0])).toEqual([
       "[ENSAIO] teria avisado",

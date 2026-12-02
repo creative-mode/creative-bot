@@ -55,8 +55,8 @@ Rules:
 - Work topics close to the purpose (customers, deadlines, the team, tools used with the product) are ON topic.
 - Use <context> to understand short replies: "me too" continues whatever the context is about.
 - confidence is how sure you are of your verdict, from 0 to 1.
-- category: one or two lowercase words naming the subject (for example "relacionamentos", "política", "suporte técnico").
-- reason: one short sentence in European Portuguese explaining the verdict.
+- category: one or two lowercase words in European Portuguese (Portugal/Angola, never Brazilian Portuguese) naming the subject (for example "relacionamentos", "política", "desporto", "suporte técnico").
+- reason: one short sentence in European Portuguese (Portugal/Angola, never Brazilian Portuguese) explaining the verdict.
 
 Answer with a single JSON object and nothing else:
 {"off_topic": boolean, "confidence": number, "category": string, "reason": string}`;
