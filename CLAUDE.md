@@ -39,6 +39,7 @@ src/
 config/config.example.json
 scripts/send-webhook.ts   # envia payloads de exemplo assinados (bun run webhook:send)
 scripts/try-classifier.ts # corre o classificador real sobre exemplos (bun run classifier:try)
+docs/                     # testes-manuais.md, ci-cd.md
 test/                     # fixtures/github/: payloads de exemplo; fixtures/moderation/: mensagens de exemplo
 ```
 
@@ -75,10 +76,10 @@ test/                     # fixtures/github/: payloads de exemplo; fixtures/mode
 
 ## Fora do âmbito
 
-Deploy no servidor: tratado à parte, não criar sem pedido. O CI/CD (`.github/workflows`) e o `Dockerfile` já existem e estão descritos no README; ao mudar o arranque (`src/index.ts`), actualizar o script `start` do `package.json`, que o `Dockerfile` usa.
+Deploy no servidor: tratado à parte, não criar sem pedido. O CI/CD (`.github/workflows`) e o `Dockerfile` já existem e estão descritos em `docs/ci-cd.md`; ao mudar o arranque (`src/index.ts`), actualizar o script `start` do `package.json`, que o `Dockerfile` usa.
 
 ## Definição de pronto
 
 - `bunx tsc --noEmit` e `bun test` passam.
-- Os critérios de aceitação da secção 10 do `PLANO.md` aplicáveis ao marco actual estão cobertos por testes ou por um teste manual descrito no README.
+- Os critérios de aceitação da secção 10 do `PLANO.md` aplicáveis ao marco actual estão cobertos por testes ou por um teste manual descrito em `docs/testes-manuais.md`.
 - Nenhum segredo no repositório.
