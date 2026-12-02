@@ -9,7 +9,7 @@ Bot de Discord por produto. Especificação completa em `PLANO.md` (fonte de ver
 - HTTP: **`Bun.serve`** (sem Express nem Elysia).
 - Base de dados: **`bun:sqlite`** (nunca `better-sqlite3`; é um módulo nativo que não corre no Bun).
 - Testes: **`bun test`**.
-- Classificador: SDK da Anthropic, modelo configurável por `CLASSIFIER_MODEL`.
+- Classificador: SDK `openai` contra qualquer API compatível (OpenRouter, Hugging Face…), por `CLASSIFIER_BASE_URL`, `CLASSIFIER_API_KEY` e `CLASSIFIER_MODEL`. A resposta é JSON validado em código: os modelos gratuitos nem sempre respeitam `response_format`.
 
 ## Comandos
 
@@ -32,13 +32,14 @@ src/
   discord/client.ts       # cliente discord.js (intents, logs do gateway)
   discord/gateway.ts      # interface PostGateway + implementação real
   github/                 # signature, deliveries (dedupe), routes, handlers, render
-  moderation/             # classifier, service, review
+  moderation/             # classifier, strikes, service, discord (cola), review
   onboarding/panel.ts
   linking/                # /vincular + OAuth
   util/keyedLock.ts  util/log.ts
 config/config.example.json
 scripts/send-webhook.ts   # envia payloads de exemplo assinados (bun run webhook:send)
-test/                     # fixtures/github/: payloads de exemplo
+scripts/try-classifier.ts # corre o classificador real sobre exemplos (bun run classifier:try)
+test/                     # fixtures/github/: payloads de exemplo; fixtures/moderation/: mensagens de exemplo
 ```
 
 ## Regras que não se quebram

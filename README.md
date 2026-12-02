@@ -18,6 +18,7 @@ bun run test         # testes
 bun run typecheck    # verificação de tipos
 bun run test:bots    # testes dos scripts de CI (Node)
 bun run webhook:send # enviar um webhook do GitHub assinado ao bot local (ver «Testes manuais»)
+bun run classifier:try # correr o classificador real sobre mensagens de exemplo (ver «Moderação»)
 ```
 
 ## Configuração
@@ -70,6 +71,30 @@ Comandos (registados no servidor do `guildId` a cada arranque):
 | `/vincular-admin utilizador login` | administradores | Liga um membro a um login do GitHub sem OAuth, para quem não tem o GitHub ligado ao perfil. |
 
 O link só funciona para a conta do Discord que o pediu: se for aberto e autorizado por outra conta, o bot recusa e não guarda nada.
+
+### Moderação fora do tema
+
+O classificador usa o SDK `openai`, por isso funciona com qualquer API compatível. No `.env`:
+
+| Variável | Exemplo |
+| --- | --- |
+| `CLASSIFIER_BASE_URL` | `https://openrouter.ai/api/v1` (OpenRouter) ou `https://router.huggingface.co/v1` (Hugging Face) |
+| `CLASSIFIER_API_KEY` | chave do fornecedor |
+| `CLASSIFIER_MODEL` | ID do modelo no fornecedor; vários separados por vírgula são tentados por ordem |
+
+Sem as três, a moderação fica desligada e o arranque avisa. No `config.json`:
+
+- `products[].watchedChannels[]`: canais vigiados e a `purpose` de cada um. A `purpose` é o que mais pesa na decisão: dizer o que se discute no canal (por exemplo, «Automação de processos do Produto X: fluxos, integrações, gatilhos, erros, dúvidas de configuração e de uso»), não só o nome do produto. As threads seguem a `purpose` do canal-pai.
+- `moderation.logChannelId`: canal (só para moderadores) onde o ensaio escreve.
+- `moderation.minConfidence`, `minMessageLength`, `contextMessages`, `strikeCooldownSeconds`: afinação.
+
+O bot ignora bots, moderadores (cargo `moderation.moderatorRoleId` ou **Gerir mensagens**) e mensagens curtas. Precisa de **Ler o histórico de mensagens** nos canais vigiados, para o contexto.
+
+**Modo de ensaio** (`moderation.dryRun`, ligado por defeito e, até à issue #14, sempre): o bot só escreve no canal de log o que teria feito, por exemplo `[ENSAIO] teria avisado @x em #canal (strike 1, confiança 0,95, relacionamentos): …`. Não responde no canal, não aplica timeout e não cria cartões, e os strikes ficam com `dry_run = 1`. Casos fora do tema abaixo de `minConfidence` só aparecem no log da consola, para ajudar a calibrar.
+
+Para afinar a `purpose` e o `minConfidence` antes de ligar o bot, `bun run classifier:try` corre o classificador real sobre `test/fixtures/moderation/samples.json` (ou outro ficheiro no mesmo formato) e mostra o veredicto, a confiança e o motivo de cada mensagem. Cada mensagem é uma chamada à API.
+
+Privacidade: as mensagens dos canais vigiados vão para o fornecedor do classificador. Vários fornecedores de modelos gratuitos guardam os prompts ou treinam com eles: confirmar a política do modelo escolhido e avisar nas regras do servidor.
 
 ### Permissões dos canais de cada produto
 
@@ -170,6 +195,17 @@ Pré-requisitos:
 4. Escolher um produto: o painel mantém a escolha marcada. Reiniciar o bot e confirmar que o painel continua a funcionar.
 5. Carregar em «Aceito as regras». O painel passa a uma mensagem final sem menu nem botão, e a conta fica com o cargo do produto e «Membro», sem «Novo».
 6. Com a conta nova, confirmar que só aparecem os canais do produto escolhido.
+
+### Marco 5: moderação em ensaio
+
+Pré-requisitos: `CLASSIFIER_*` no `.env`, um canal vigiado com a sua `purpose` e um canal de log em `moderation.logChannelId`.
+
+1. `bun run classifier:try`: os exemplos «fora» devem sair `FORA` e os outros `no tema`, incluindo a tentativa de injecção do último exemplo.
+2. Arrancar o bot. O log mostra `Moderação em modo de ensaio` com os modelos.
+3. No canal vigiado, com uma conta sem cargo de moderação, escrever algo claramente fora do tema. Aparece `[ENSAIO] teria avisado …` no canal de log; no canal vigiado o bot não responde.
+4. Repetir dentro de `strikeCooldownSeconds`: nada novo no log (cooldown). Depois do cooldown, a linha diz `teria aplicado timeout`, e à terceira `teria aberto um cartão`.
+5. Escrever uma mensagem no tema e uma curta: nada no canal de log.
+6. Trocar `CLASSIFIER_API_KEY` por uma chave inválida e escrever fora do tema: o log da consola mostra `tratada como no tema` e nada aparece no canal de log.
 
 ## CI/CD
 

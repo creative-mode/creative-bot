@@ -7,9 +7,11 @@ export interface Env {
   /** Public base URL without trailing slash, e.g. https://bot.example.com */
   publicBaseUrl: string;
   githubWebhookSecret: string;
-  /** Moderation is enabled only when both are set (see issue #16 for the default model). */
-  anthropicApiKey: string | undefined;
-  classifierModel: string | undefined;
+  /** Classifier: any OpenAI-compatible API (OpenRouter, Hugging Face, OpenAI…). Moderation needs all three. */
+  classifierBaseUrl: string | undefined;
+  classifierApiKey: string | undefined;
+  /** Models tried in order (CLASSIFIER_MODEL, comma-separated). Empty when unset. */
+  classifierModels: string[];
   port: number;
   configPath: string;
   databasePath: string;
@@ -71,6 +73,15 @@ export function loadEnv(source: Source = process.env): Env {
     }
   }
 
+  const classifierBaseUrl = optional("CLASSIFIER_BASE_URL");
+  if (classifierBaseUrl !== undefined && !/^https?:\/\/[^\s]+$/.test(classifierBaseUrl)) {
+    problems.push("CLASSIFIER_BASE_URL tem de ser um URL http(s), ex.: https://openrouter.ai/api/v1");
+  }
+  const classifierModels = (optional("CLASSIFIER_MODEL") ?? "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+
   if (problems.length > 0) throw new EnvError(problems);
 
   return {
@@ -79,8 +90,9 @@ export function loadEnv(source: Source = process.env): Env {
     discordClientSecret,
     publicBaseUrl,
     githubWebhookSecret,
-    anthropicApiKey: optional("ANTHROPIC_API_KEY"),
-    classifierModel: optional("CLASSIFIER_MODEL"),
+    classifierBaseUrl: classifierBaseUrl?.replace(/\/+$/, ""),
+    classifierApiKey: optional("CLASSIFIER_API_KEY"),
+    classifierModels,
     port,
     configPath: optional("CONFIG_PATH") ?? DEFAULT_CONFIG_PATH,
     databasePath: optional("DATABASE_PATH") ?? DEFAULT_DATABASE_PATH,
@@ -88,5 +100,5 @@ export function loadEnv(source: Source = process.env): Env {
 }
 
 export function moderationEnabled(env: Env): boolean {
-  return env.anthropicApiKey !== undefined && env.classifierModel !== undefined;
+  return env.classifierBaseUrl !== undefined && env.classifierApiKey !== undefined && env.classifierModels.length > 0;
 }

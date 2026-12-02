@@ -33,7 +33,7 @@
     "rules": [
       "Sê respeitoso com toda a gente.",
       "Mantém as conversas no tema de cada canal.",
-      "As mensagens dos canais vigiados são analisadas automaticamente (API da Anthropic) para detectar conversas fora do tema."
+      "As mensagens dos canais vigiados são analisadas automaticamente (por um modelo de IA externo) para detectar conversas fora do tema."
     ]
   }
 }

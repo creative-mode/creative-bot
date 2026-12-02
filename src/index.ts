@@ -16,6 +16,10 @@ import { GithubLinks } from "./linking/links.ts";
 import { createDiscordOAuth, githubUserByLogin } from "./linking/oauth.ts";
 import { CALLBACK_PATH, linkingRoutes } from "./linking/routes.ts";
 import { OAuthStates } from "./linking/states.ts";
+import { createOpenAIClassifier } from "./moderation/classifier.ts";
+import { onMessage } from "./moderation/discord.ts";
+import { createModerationService } from "./moderation/service.ts";
+import { StrikeStore } from "./moderation/strikes.ts";
 import { handleOnboardingInteraction, onMemberJoined } from "./onboarding/discord.ts";
 import { createOnboardingFlow } from "./onboarding/panel.ts";
 import { OnboardingStore } from "./onboarding/store.ts";
@@ -27,9 +31,11 @@ async function main(): Promise<void> {
   const config = await loadConfig(env.configPath);
 
   if (!moderationEnabled(env)) {
-    log.warn("Moderação desligada: ANTHROPIC_API_KEY e CLASSIFIER_MODEL têm de estar definidas.");
+    log.warn("Moderação desligada: CLASSIFIER_BASE_URL, CLASSIFIER_API_KEY e CLASSIFIER_MODEL têm de estar definidas.");
   } else if (config.moderation.dryRun) {
-    log.info("Moderação em modo de ensaio (moderation.dryRun = true).");
+    log.info(`Moderação em modo de ensaio (moderation.dryRun = true), modelos: ${env.classifierModels.join(", ")}.`);
+  } else {
+    log.warn("moderation.dryRun = false, mas as acções reais chegam com a issue #14: a moderação continua em modo de ensaio.");
   }
 
   const db = openDatabase(env.databasePath);
@@ -96,6 +102,21 @@ async function main(): Promise<void> {
       else await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
     }
   });
+
+  if (moderationEnabled(env)) {
+    const moderation = createModerationService({
+      config: config.moderation,
+      products: config.products,
+      classifier: createOpenAIClassifier({ baseURL: env.classifierBaseUrl!, apiKey: env.classifierApiKey!, models: env.classifierModels }),
+      strikes: new StrikeStore(db),
+      gateway: new DiscordGateway(client),
+    });
+    client.on(Events.MessageCreate, (message) => {
+      onMessage(message, moderation, config.guildId, config.moderation.moderatorRoleId).catch((error) =>
+        log.error(`Moderação: falha com a mensagem ${message.id}.`, error),
+      );
+    });
+  }
 
   const github = createGithubWebhook({
     secret: env.githubWebhookSecret,
