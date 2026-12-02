@@ -1,4 +1,4 @@
-// Verificador de PR — aplica as regras do handbook (README.md, secção CI/CD).
+// Verificador de PR — aplica as regras do handbook (docs/ci-cd.md).
 // Issue → Branch → Commit → Pull Request → Merge.
 //
 // Regras:
