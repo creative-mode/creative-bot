@@ -32,7 +32,7 @@ src/
   discord/client.ts       # cliente discord.js (intents, logs do gateway)
   discord/gateway.ts      # interface PostGateway + implementação real
   github/                 # signature, deliveries (dedupe), routes, handlers, render
-  moderation/             # classifier, strikes, service, discord (cola), review
+  moderation/             # classifier, strikes, service, review (cartão), reviews, discord (cola)
   onboarding/panel.ts
   linking/                # /vincular + OAuth
   util/keyedLock.ts  util/log.ts
