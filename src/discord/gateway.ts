@@ -1,13 +1,26 @@
 // PostGateway: the only way event logic talks to Discord, so it can be tested with a fake.
 // No message pings anyone unless its user IDs are listed in `pingUserIds`.
 
-import { DiscordAPIError, MessageFlags, RESTJSONErrorCodes, type APIEmbed, type Client, type MessageCreateOptions } from "discord.js";
+import {
+  DiscordAPIError,
+  MessageFlags,
+  RESTJSONErrorCodes,
+  type APIActionRowComponent,
+  type APIComponentInMessageActionRow,
+  type APIEmbed,
+  type Client,
+  type MessageCreateOptions,
+} from "discord.js";
 
 export interface OutgoingMessage {
   content?: string;
   embeds?: APIEmbed[];
   /** Discord user IDs that get a real notification. Every other mention is silent. */
   pingUserIds?: string[];
+  /** Discord role IDs that get a real notification (moderation cards ping the moderator role). */
+  pingRoleIds?: string[];
+  /** Buttons and menus. Omitted on edit: the message keeps its components; [] removes them. */
+  components?: APIActionRowComponent<APIComponentInMessageActionRow>[];
 }
 
 export interface PostGateway {
@@ -23,7 +36,8 @@ function options(message: OutgoingMessage): MessageCreateOptions {
   return {
     content: message.content,
     embeds: message.embeds,
-    allowedMentions: { parse: [], users: message.pingUserIds ?? [], repliedUser: false },
+    components: message.components,
+    allowedMentions: { parse: [], users: message.pingUserIds ?? [], roles: message.pingRoleIds ?? [], repliedUser: false },
   };
 }
 
@@ -44,8 +58,8 @@ export class DiscordGateway implements PostGateway {
   async edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<boolean> {
     const channel = await this.channel(channelId);
     try {
-      const { content, embeds, allowedMentions } = options(message);
-      await channel.messages.edit(messageId, { content: content ?? null, embeds, allowedMentions });
+      const { content, embeds, components, allowedMentions } = options(message);
+      await channel.messages.edit(messageId, { content: content ?? null, embeds, components, allowedMentions });
       return true;
     } catch (error) {
       if (error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMessage) return false;

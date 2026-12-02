@@ -14,6 +14,9 @@ import {
   type ClassifyInput,
 } from "../src/moderation/classifier.ts";
 import { createModerationService, type IncomingMessage, type ModerationService } from "../src/moderation/service.ts";
+import { createReviewHandler, parseReviewCustomId, reviewMessages, type MemberActions } from "../src/moderation/review.ts";
+import { KeyedLock } from "../src/util/keyedLock.ts";
+import { ReviewStore } from "../src/moderation/reviews.ts";
 import { StrikeStore } from "../src/moderation/strikes.ts";
 
 const ANA = "300000000000000001";
@@ -22,17 +25,35 @@ const LOG = "100000000000000010";
 
 class FakeGateway implements PostGateway {
   sent: { channelId: string; message: OutgoingMessage }[] = [];
-  replies = 0;
+  edits: { channelId: string; messageId: string; message: OutgoingMessage }[] = [];
+  replyList: { channelId: string; messageId: string; message: OutgoingMessage }[] = [];
+  get replies() {
+    return this.replyList.length;
+  }
   async send(channelId: string, message: OutgoingMessage) {
     this.sent.push({ channelId, message });
-    return String(this.sent.length);
+    return `sent-${this.sent.length}`;
   }
-  async edit() {
+  async edit(channelId: string, messageId: string, message: OutgoingMessage) {
+    this.edits.push({ channelId, messageId, message });
     return true;
   }
-  async reply() {
-    this.replies++;
+  async reply(channelId: string, messageId: string, message: OutgoingMessage) {
+    this.replyList.push({ channelId, messageId, message });
     return "r";
+  }
+}
+
+class FakeMembers implements MemberActions {
+  calls: string[] = [];
+  fail = false;
+  async timeout(userId: string, ms: number) {
+    if (this.fail) throw new Error("Missing Permissions");
+    this.calls.push(`timeout ${userId} ${ms}`);
+  }
+  async ban(userId: string) {
+    if (this.fail) throw new Error("Missing Permissions");
+    this.calls.push(`ban ${userId}`);
   }
 }
 
@@ -55,6 +76,22 @@ let gateway: FakeGateway;
 let classifier: FakeClassifier;
 let clock: number;
 let service: ModerationService;
+let reviews: ReviewStore;
+let members: FakeMembers;
+
+function makeService(dryRun: boolean) {
+  return createModerationService({
+    config: { ...config.moderation, dryRun },
+    products: config.products,
+    classifier,
+    strikes,
+    reviews,
+    gateway,
+    members,
+    guildId: config.guildId,
+    now: () => clock,
+  });
+}
 
 beforeEach(async () => {
   config = await loadConfig("config/config.example.json");
@@ -63,7 +100,9 @@ beforeEach(async () => {
   gateway = new FakeGateway();
   classifier = new FakeClassifier();
   clock = 1_000_000_000;
-  service = createModerationService({ config: config.moderation, products: config.products, classifier, strikes, gateway, now: () => clock });
+  reviews = new ReviewStore(db);
+  members = new FakeMembers();
+  service = makeService(true);
 });
 
 let nextId = 1;
@@ -125,6 +164,19 @@ describe("moderation service (dry run)", () => {
 
     expect(strikeRows()).toEqual([{ dry_run: 1 }]);
     expect(strikes.count(ANA, 0)).toBe(0); // real strikes: none
+    expect(members.calls).toEqual([]);
+  });
+
+  test("dry run never times out, replies or opens cards, even at the third strike", async () => {
+    classifier.answer = OFF;
+    for (let i = 0; i < 4; i++) {
+      await service.handle(message());
+      clock += 90_000;
+    }
+    expect(members.calls).toEqual([]);
+    expect(gateway.replies).toBe(0);
+    expect(reviews.pending(ANA)).toBeUndefined();
+    expect(gateway.sent.every((s) => s.message.content!.startsWith("[ENSAIO]"))).toBe(true);
   });
 
   test("the log says what escalation would do, and the cooldown skips classification", async () => {
@@ -169,6 +221,164 @@ describe("moderation service (dry run)", () => {
     expect((await service.handle(message())).kind).toBe("on_topic");
     expect(strikeRows()).toHaveLength(0);
     expect(gateway.sent).toHaveLength(0);
+  });
+});
+
+describe("moderation service (real: dryRun false)", () => {
+  const MOD_ROLE = "100000000000000011";
+  const MINUTE = 60_000;
+  beforeEach(() => {
+    service = makeService(false);
+    classifier.answer = OFF;
+  });
+
+  async function strike() {
+    const outcome = await service.handle(message());
+    clock += 90_000; // past the cooldown
+    return outcome;
+  }
+
+  test("escalates warning → timeout → card, and a pending card gets a new timeout instead of another card", async () => {
+    expect(await strike()).toMatchObject({ kind: "flagged", strikeNumber: 1, action: "warned" });
+    expect(members.calls).toEqual([]);
+    expect(gateway.replyList[0]!.message.content).toContain("fora do tema deste canal, que é para: *Discussão técnica e dúvidas de uso do Produto X*");
+    expect(gateway.replyList[0]!.message.pingUserIds).toBeUndefined();
+
+    expect(await strike()).toMatchObject({ strikeNumber: 2, action: "timed_out" });
+    expect(members.calls).toEqual([`timeout ${ANA} ${10 * MINUTE}`]);
+    expect(gateway.replyList[1]!.message.content).toContain("Ficas em timeout durante 10 min");
+
+    expect(await strike()).toMatchObject({ strikeNumber: 3, action: "card" });
+    expect(members.calls).toHaveLength(1); // the card itself applies nothing
+    const card = gateway.sent.at(-1)!;
+    expect(card.channelId).toBe(LOG);
+    expect(card.message.pingRoleIds).toEqual([MOD_ROLE]);
+    expect(card.message.content).toContain(`<@&${MOD_ROLE}>`);
+    expect(card.message.embeds![0]!.description!.split("\n")).toHaveLength(3);
+    expect(card.message.components![0]!.components.map((c) => ("custom_id" in c ? c.custom_id : ""))).toEqual(["mod:ban:1", "mod:timeout:1", "mod:forgive:1"]);
+    expect(reviews.pending(ANA)).toMatchObject({ id: 1, messageId: `sent-${gateway.sent.length}` });
+
+    const cards = gateway.sent.filter((s) => s.message.components).length;
+    expect(await strike()).toMatchObject({ strikeNumber: 4, action: "card_updated" });
+    expect(gateway.sent.filter((s) => s.message.components)).toHaveLength(cards); // no second card
+    expect(members.calls).toEqual([`timeout ${ANA} ${10 * MINUTE}`, `timeout ${ANA} ${10 * MINUTE}`]);
+    expect(gateway.edits.at(-1)!.message.embeds![0]!.description!.split("\n")).toHaveLength(4); // history updated
+  });
+
+  test("strikes older than strikeWindowDays no longer count", async () => {
+    await strike();
+    clock += 15 * 24 * 60 * MINUTE;
+    expect(await strike()).toMatchObject({ strikeNumber: 1, action: "warned" });
+  });
+
+  test("dry-run strikes from the rehearsal do not count once moderation is real", async () => {
+    await makeService(true).handle(message());
+    clock += 90_000;
+    expect(await strike()).toMatchObject({ strikeNumber: 1, action: "warned" });
+  });
+
+  test("a refused timeout is reported in the log channel and the user still gets a warning", async () => {
+    await strike();
+    members.fail = true;
+    await strike();
+    expect(gateway.sent.at(-1)!.message.content).toContain("Não consegui aplicar timeout");
+    expect(gateway.replyList[1]!.message.content).not.toContain("timeout durante");
+  });
+});
+
+describe("moderation card buttons", () => {
+  const MOD = "300000000000000009";
+  let handler: ReturnType<typeof createReviewHandler>;
+
+  beforeEach(async () => {
+    const lock = new KeyedLock();
+    service = createModerationService({
+      config: { ...config.moderation, dryRun: false },
+      products: config.products,
+      classifier,
+      strikes,
+      reviews,
+      gateway,
+      members,
+      guildId: config.guildId,
+      lock,
+      now: () => clock,
+    });
+    handler = createReviewHandler({
+      ctx: { guildId: config.guildId, moderatorRoleId: config.moderation.moderatorRoleId, strikeWindowDays: config.moderation.strikeWindowDays },
+      reviews,
+      strikes,
+      members,
+      lock,
+      now: () => clock,
+    });
+    classifier.answer = OFF;
+    for (let i = 0; i < 3; i++) {
+      await service.handle(message());
+      clock += 90_000;
+    }
+    members.calls = [];
+  });
+
+  test("custom ids are parsed strictly", () => {
+    expect(parseReviewCustomId("mod:ban:12")).toEqual({ action: "ban", reviewId: 12 });
+    expect(parseReviewCustomId("mod:kick:12")).toBeUndefined();
+    expect(parseReviewCustomId("mod:ban:abc")).toBeUndefined();
+  });
+
+  test("nobody without BanMembers or the moderator role can use any button, and nothing happens", async () => {
+    for (const action of ["ban", "timeout", "forgive"] as const) {
+      expect(await handler.click(action, 1, ANA, false)).toEqual({ kind: "ephemeral", content: reviewMessages.notAllowed });
+    }
+    expect(members.calls).toEqual([]);
+    expect(reviews.get(1)!.status).toBe("pending");
+    expect(strikes.count(ANA, 0)).toBe(3);
+  });
+
+  test("ban only happens on an authorized click, once, and closes the card", async () => {
+    expect(members.calls).toEqual([]); // three strikes and a card: still no ban
+    const answer = await handler.click("ban", 1, MOD, true);
+    expect(members.calls).toEqual([`ban ${ANA}`]);
+    expect(reviews.get(1)!.status).toBe("banned");
+    expect(answer.kind).toBe("update");
+    if (answer.kind !== "update") return;
+    expect(answer.card.components).toEqual([]);
+    expect(answer.card.pingRoleIds).toBeUndefined();
+    expect(answer.card.embeds![0]!.fields!.at(-1)).toEqual({ name: "Decisão", value: `Banido por <@${MOD}>.` });
+
+    expect(await handler.click("ban", 1, MOD, true)).toEqual({ kind: "ephemeral", content: reviewMessages.alreadyDone });
+    expect(await handler.click("forgive", 1, MOD, true)).toEqual({ kind: "ephemeral", content: reviewMessages.alreadyDone });
+    expect(members.calls).toHaveLength(1);
+  });
+
+  test("two moderators clicking at once: only one decision is applied", async () => {
+    const answers = await Promise.all([handler.click("ban", 1, MOD, true), handler.click("timeout", 1, MOD, true)]);
+    expect(answers.map((a) => a.kind).sort()).toEqual(["ephemeral", "update"]);
+    expect(members.calls).toEqual([`ban ${ANA}`]);
+  });
+
+  test("timeout 24h", async () => {
+    await handler.click("timeout", 1, MOD, true);
+    expect(members.calls).toEqual([`timeout ${ANA} ${24 * 60 * 60_000}`]);
+    expect(reviews.get(1)!.status).toBe("timeout");
+  });
+
+  test("forgive deletes the active strikes, so the next one starts again with a warning", async () => {
+    await handler.click("forgive", 1, MOD, true);
+    expect(reviews.get(1)!.status).toBe("dismissed");
+    expect(strikes.count(ANA, 0)).toBe(0);
+    expect(members.calls).toEqual([]);
+    expect(await service.handle(message())).toMatchObject({ strikeNumber: 1, action: "warned" });
+  });
+
+  test("a failed ban keeps the card pending so it can be retried", async () => {
+    members.fail = true;
+    expect(await handler.click("ban", 1, MOD, true)).toEqual({ kind: "ephemeral", content: reviewMessages.failed("ban") });
+    expect(reviews.get(1)!.status).toBe("pending");
+  });
+
+  test("unknown cards", async () => {
+    expect(await handler.click("ban", 99, MOD, true)).toEqual({ kind: "ephemeral", content: reviewMessages.unknown });
   });
 });
 

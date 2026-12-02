@@ -17,13 +17,16 @@ import { createDiscordOAuth, githubUserByLogin } from "./linking/oauth.ts";
 import { CALLBACK_PATH, linkingRoutes } from "./linking/routes.ts";
 import { OAuthStates } from "./linking/states.ts";
 import { createOpenAIClassifier } from "./moderation/classifier.ts";
-import { onMessage } from "./moderation/discord.ts";
+import { DiscordMembers, handleReviewInteraction, onMessage } from "./moderation/discord.ts";
+import { createReviewHandler, type ReviewHandler } from "./moderation/review.ts";
+import { ReviewStore } from "./moderation/reviews.ts";
 import { createModerationService } from "./moderation/service.ts";
 import { StrikeStore } from "./moderation/strikes.ts";
 import { handleOnboardingInteraction, onMemberJoined } from "./onboarding/discord.ts";
 import { createOnboardingFlow } from "./onboarding/panel.ts";
 import { OnboardingStore } from "./onboarding/store.ts";
 import { startServer } from "./server.ts";
+import { KeyedLock } from "./util/keyedLock.ts";
 import { log } from "./util/log.ts";
 
 async function main(): Promise<void> {
@@ -35,7 +38,7 @@ async function main(): Promise<void> {
   } else if (config.moderation.dryRun) {
     log.info(`Moderação em modo de ensaio (moderation.dryRun = true), modelos: ${env.classifierModels.join(", ")}.`);
   } else {
-    log.warn("moderation.dryRun = false, mas as acções reais chegam com a issue #14: a moderação continua em modo de ensaio.");
+    log.warn(`Moderação ACTIVA (moderation.dryRun = false): avisos, timeouts e cartões a sério. Modelos: ${env.classifierModels.join(", ")}.`);
   }
 
   const db = openDatabase(env.databasePath);
@@ -83,9 +86,10 @@ async function main(): Promise<void> {
   client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isStringSelectMenu() || interaction.isButton()) {
       try {
-        await handleOnboardingInteraction(interaction, onboarding);
+        const handled = interaction.isButton() && (await handleReviewInteraction(interaction, reviewHandler, config.moderation.moderatorRoleId));
+        if (!handled) await handleOnboardingInteraction(interaction, onboarding);
       } catch (error) {
-        log.error(`Onboarding: falha na interacção ${interaction.customId}.`, error);
+        log.error(`Discord: falha na interacção ${interaction.customId}.`, error);
         const content = "Algo correu mal. Tenta outra vez daqui a pouco.";
         if (interaction.deferred || interaction.replied) await interaction.followUp({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
         else await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => undefined);
@@ -103,13 +107,30 @@ async function main(): Promise<void> {
     }
   });
 
+  // Card buttons work even with the classifier off, so pending cards can still be decided.
+  const strikes = new StrikeStore(db);
+  const reviews = new ReviewStore(db);
+  const members = new DiscordMembers(client, config.guildId);
+  const moderationLock = new KeyedLock(); // per user: shared by the service and the card buttons
+  const reviewHandler: ReviewHandler = createReviewHandler({
+    ctx: { guildId: config.guildId, moderatorRoleId: config.moderation.moderatorRoleId, strikeWindowDays: config.moderation.strikeWindowDays },
+    reviews,
+    strikes,
+    members,
+    lock: moderationLock,
+  });
+
   if (moderationEnabled(env)) {
     const moderation = createModerationService({
       config: config.moderation,
       products: config.products,
       classifier: createOpenAIClassifier({ baseURL: env.classifierBaseUrl!, apiKey: env.classifierApiKey!, models: env.classifierModels }),
-      strikes: new StrikeStore(db),
+      strikes,
+      reviews,
       gateway: new DiscordGateway(client),
+      members,
+      guildId: config.guildId,
+      lock: moderationLock,
     });
     client.on(Events.MessageCreate, (message) => {
       onMessage(message, moderation, config.guildId, config.moderation.moderatorRoleId).catch((error) =>

@@ -90,7 +90,19 @@ Sem as três, a moderação fica desligada e o arranque avisa. No `config.json`:
 
 O bot ignora bots, moderadores (cargo `moderation.moderatorRoleId` ou **Gerir mensagens**) e mensagens curtas. Precisa de **Ler o histórico de mensagens** nos canais vigiados, para o contexto.
 
-**Modo de ensaio** (`moderation.dryRun`, ligado por defeito e, até à issue #14, sempre): o bot só escreve no canal de log o que teria feito, por exemplo `[ENSAIO] teria avisado @x em #canal (strike 1, confiança 0,95, relacionamentos): …`. Não responde no canal, não aplica timeout e não cria cartões, e os strikes ficam com `dry_run = 1`. Casos fora do tema abaixo de `minConfidence` só aparecem no log da consola, para ajudar a calibrar.
+**Escalada** (strikes dos últimos `strikeWindowDays`, um por mensagem fora do tema, com `strikeCooldownSeconds` entre eles):
+
+| Strike | O que o bot faz |
+| --- | --- |
+| 1 | Responde à mensagem com um aviso e a finalidade do canal. |
+| 2 | Timeout de `timeoutMinutes` e novo aviso. |
+| 3 ou mais | Cartão no canal de log com o histórico e links para as mensagens, ping ao cargo de moderação e botões **Banir**, **Timeout 24h** e **Perdoar**. Se já houver um cartão pendente, aplica outro timeout e actualiza o histórico do cartão, sem criar um novo. |
+
+O bot **nunca bane sozinho**. Só quem tem **Banir membros** ou o cargo de moderação pode usar os botões, e cada cartão só é decidido uma vez. **Perdoar** apaga os strikes da pessoa, que volta a começar pelo aviso. Os avisos e timeouts também ficam registados no canal de log.
+
+Para os timeouts e o ban, o bot precisa de **Moderar membros** e **Banir membros**, e o seu cargo tem de estar acima dos membros moderados. Se o Discord recusar um timeout, o canal de log diz porquê.
+
+**Modo de ensaio** (`moderation.dryRun: true`, o valor por defeito): o bot só escreve no canal de log o que teria feito, por exemplo `[ENSAIO] teria avisado @x em #canal (strike 1, confiança 0,95, relacionamentos): …`. Não responde no canal, não aplica timeout e não cria cartões, e os strikes ficam com `dry_run = 1` e não contam quando a moderação passa a real. Casos fora do tema abaixo de `minConfidence` só aparecem no log da consola, para ajudar a calibrar. Depois de alguns dias em ensaio e de afinar as `purpose` e o `minConfidence`, mudar para `dryRun: false`: o arranque avisa `Moderação ACTIVA`.
 
 Para afinar a `purpose` e o `minConfidence` antes de ligar o bot, `bun run classifier:try` corre o classificador real sobre `test/fixtures/moderation/samples.json` (ou outro ficheiro no mesmo formato) e mostra o veredicto, a confiança e o motivo de cada mensagem. Cada mensagem é uma chamada à API.
 
@@ -206,6 +218,18 @@ Pré-requisitos: `CLASSIFIER_*` no `.env`, um canal vigiado com a sua `purpose` 
 4. Repetir dentro de `strikeCooldownSeconds`: nada novo no log (cooldown). Depois do cooldown, a linha diz `teria aplicado timeout`, e à terceira `teria aberto um cartão`.
 5. Escrever uma mensagem no tema e uma curta: nada no canal de log.
 6. Trocar `CLASSIFIER_API_KEY` por uma chave inválida e escrever fora do tema: o log da consola mostra `tratada como no tema` e nada aparece no canal de log.
+
+### Marco 5: moderação a sério (`dryRun: false`)
+
+Pré-requisitos: os do ensaio, `moderation.dryRun: false`, o bot com **Moderar membros** e **Banir membros** e o cargo acima do da conta de teste, e uma conta de teste sem cargo de moderação. Para ir mais depressa, baixar `strikeCooldownSeconds` (por exemplo, para 10).
+
+1. Com a conta de teste, escrever fora do tema no canal vigiado: o bot responde com o aviso e a finalidade do canal; o canal de log mostra `Avisei …`.
+2. Outra vez, depois do cooldown: timeout de `timeoutMinutes` e segundo aviso.
+3. Depois do timeout acabar, outra vez: aparece o cartão no canal de log, com ping ao cargo de moderação, o histórico com três strikes e os três botões.
+4. Outra vez: novo timeout e o histórico do cartão passa a quatro strikes, sem cartão novo.
+5. Com uma conta sem cargo de moderação nem **Banir membros**, carregar em **Banir**: resposta «Só moderadores…», visível só para quem clicou, e nada acontece.
+6. Com um moderador, carregar em **Perdoar**: o cartão perde os botões e mostra a decisão. Uma nova mensagem fora do tema volta ao aviso (strike 1).
+7. Repetir até ao cartão e carregar em **Timeout 24h** (o membro fica em timeout 24 horas) ou em **Banir** (o membro é banido; desbanir em Definições do servidor → Banimentos).
 
 ## CI/CD
 

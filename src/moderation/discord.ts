@@ -1,7 +1,9 @@
-// discord.js glue for off-topic moderation: turns a Message into IncomingMessage.
+// discord.js glue for off-topic moderation: turns a Message into IncomingMessage, applies timeouts and
+// bans, and answers the moderation card buttons.
 
-import { PermissionFlagsBits, type Message } from "discord.js";
+import { MessageFlags, PermissionFlagsBits, type ButtonInteraction, type Client, type Message } from "discord.js";
 import type { ChatLine } from "./classifier.ts";
+import { parseReviewCustomId, type MemberActions, type ReviewHandler } from "./review.ts";
 import type { IncomingMessage, ModerationService } from "./service.ts";
 
 function displayName(message: Message): string {
@@ -42,4 +44,41 @@ export async function onMessage(message: Message, service: ModerationService, gu
   // Cheap check first: most messages are in channels nobody watches.
   if (service.purposeOf(incoming) === undefined) return;
   await service.handle(incoming);
+}
+
+export class DiscordMembers implements MemberActions {
+  constructor(
+    private readonly client: Client,
+    private readonly guildId: string,
+  ) {}
+
+  async timeout(userId: string, ms: number, reason: string): Promise<void> {
+    const guild = await this.client.guilds.fetch(this.guildId);
+    const member = await guild.members.fetch(userId);
+    await member.timeout(ms, reason);
+  }
+
+  async ban(userId: string, reason: string): Promise<void> {
+    // Works even if the user already left the server.
+    const guild = await this.client.guilds.fetch(this.guildId);
+    await guild.bans.create(userId, { reason });
+  }
+}
+
+/** Handles moderation card buttons. Returns false for anything else. */
+export async function handleReviewInteraction(interaction: ButtonInteraction, handler: ReviewHandler, moderatorRoleId: string): Promise<boolean> {
+  const parsed = parseReviewCustomId(interaction.customId);
+  if (!parsed || !interaction.inCachedGuild()) return false;
+  // Checked here, from the member who clicked: BanMembers or the moderator role.
+  const canModerate = interaction.member.permissions.has(PermissionFlagsBits.BanMembers) || interaction.member.roles.cache.has(moderatorRoleId);
+
+  await interaction.deferUpdate();
+  const answer = await handler.click(parsed.action, parsed.reviewId, interaction.user.id, canModerate);
+  if (answer.kind === "ephemeral") {
+    await interaction.followUp({ content: answer.content, flags: MessageFlags.Ephemeral });
+  } else {
+    const { content, embeds, components } = answer.card;
+    await interaction.editReply({ content: content ?? null, embeds, components, allowedMentions: { parse: [] } });
+  }
+  return true;
 }
