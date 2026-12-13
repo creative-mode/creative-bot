@@ -9,6 +9,8 @@ import type { APIEmbed } from "discord.js";
 import type { OutgoingMessage, PostGateway } from "../discord/gateway.ts";
 import { KeyedLock } from "../util/keyedLock.ts";
 import { log } from "../util/log.ts";
+import { messageKey } from "./entityKey.ts";
+import type { GithubEffects } from "./effects.ts";
 import type { GithubMessageStore, StoredMessage } from "./messages.ts";
 import {
   profileLink,
@@ -27,6 +29,7 @@ export interface GithubHandlerDeps {
   messages: GithubMessageStore;
   links: { discordIdFor(githubId: number): string | undefined };
   lock?: KeyedLock;
+  effects?: GithubEffects;
 }
 
 /** What one event does to the PR/issue message. */
@@ -42,11 +45,9 @@ interface Plan {
 const PR_CREATE = new Set(["opened", "reopened", "ready_for_review", "review_requested"]);
 const ISSUE_CREATE = new Set(["opened", "reopened", "assigned"]);
 
-export function messageKey(repo: string, kind: "pr" | "issue", number: number): string {
-  return `${repo.toLowerCase()}#${kind}#${number}`;
-}
+export { messageKey } from "./entityKey.ts";
 
-export function createGithubHandler({ gateway, messages, links, lock = new KeyedLock() }: GithubHandlerDeps): GithubEventHandler {
+export function createGithubHandler({ gateway, messages, links, effects, lock = new KeyedLock() }: GithubHandlerDeps): GithubEventHandler {
   const discordId = (user: GithubUser) => links.discordIdFor(user.id);
   const show: ShowUser = (user) => {
     const id = discordId(user);
@@ -137,12 +138,26 @@ export function createGithubHandler({ gateway, messages, links, lock = new Keyed
     };
   }
 
-  async function apply(plan: Plan, channelId: string): Promise<void> {
+  async function apply(plan: Plan, channelId: string, deliveryId: string): Promise<void> {
     const stored = messages.get(plan.key);
     let target: StoredMessage | undefined = stored;
 
-    if (stored && plan.embed) {
-      if (await gateway.edit(stored.channelId, stored.messageId, { embeds: [plan.embed] })) {
+    const replyIntent = effects?.get(deliveryId, "reply");
+    if (replyIntent && plan.reply) {
+      await effects!.apply(deliveryId, "reply", replyIntent.channel_id, plan.reply, replyIntent.target_id!);
+      return;
+    }
+
+    const createIntent = effects?.get(deliveryId, "create");
+    const editIntent = effects?.get(deliveryId, "edit");
+    const editTarget = editIntent ? { channelId: editIntent.channel_id, messageId: editIntent.target_id! } : stored;
+    if (!createIntent && editTarget && plan.embed) {
+      const message = { embeds: [plan.embed] };
+      const edited = effects
+        ? await effects.apply(deliveryId, "edit", editTarget.channelId, message, editTarget.messageId)
+        : await gateway.edit(editTarget.channelId, editTarget.messageId, message);
+      if (edited) {
+        target = editTarget;
         messages.touch(plan.key);
       } else {
         log.warn(`GitHub: a mensagem de ${plan.key} foi apagada; vou enviar uma nova.`);
@@ -150,22 +165,32 @@ export function createGithubHandler({ gateway, messages, links, lock = new Keyed
       }
     }
 
-    if (!target) {
-      if (!plan.embed) return; // review on a PR without a message
-      if (!stored && !plan.create) return; // update without a message: don't create one
-      const messageId = await gateway.send(channelId, { embeds: [plan.embed] });
-      target = { channelId, messageId };
-      messages.set(plan.key, target);
+    if (createIntent || !target) {
+      if (!plan.embed) return;
+      if (!createIntent && !editTarget && !plan.create) return;
+      const destination = createIntent?.channel_id ?? channelId;
+      const message = { embeds: [plan.embed] };
+      const messageId = effects
+        ? (await effects.apply(deliveryId, "create", destination, message))!
+        : await gateway.send(destination, message);
+      target = { channelId: destination, messageId };
+      // A later delivery may have installed a replacement while this one was parked.
+      if (!createIntent || !stored || stored.messageId === editIntent?.target_id || stored.messageId === messageId) {
+        messages.set(plan.key, target);
+      }
     }
 
-    if (plan.reply) await gateway.reply(target.channelId, target.messageId, plan.reply);
+    if (plan.reply) {
+      if (effects) await effects.apply(deliveryId, "reply", target.channelId, plan.reply, target.messageId);
+      else await gateway.reply(target.channelId, target.messageId, plan.reply);
+    }
   }
 
-  return async ({ name, payload, product }: GithubEvent) => {
+  return async ({ name, payload, product, deliveryId }: GithubEvent) => {
     const repo = ((payload.repository as { full_name: string }).full_name ?? "").toLowerCase();
     const plan =
       name === "pull_request" ? pullRequestPlan(payload, repo) : name === "pull_request_review" ? reviewPlan(payload, repo) : issuePlan(payload, repo);
     if (!plan) return;
-    await lock.run(plan.key, () => apply(plan, product.githubChannelId));
+    await lock.run(plan.key, () => apply(plan, product.githubChannelId, deliveryId));
   };
 }

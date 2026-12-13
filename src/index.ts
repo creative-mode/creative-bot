@@ -8,6 +8,7 @@ import { DiscordGateway } from "./discord/gateway.ts";
 import { GatewayStats } from "./discord/gatewayStats.ts";
 import { EnvError, loadEnv, moderationEnabled } from "./env.ts";
 import { DeliveryStore } from "./github/deliveries.ts";
+import { GithubEffects } from "./github/effects.ts";
 import { createGithubHandler } from "./github/handlers.ts";
 import { GithubMessageStore } from "./github/messages.ts";
 import { createGithubWebhook } from "./github/routes.ts";
@@ -139,16 +140,22 @@ async function main(): Promise<void> {
     });
   }
 
+  const githubGateway = new DiscordGateway(client);
   const github = createGithubWebhook({
     secret: env.githubWebhookSecret,
+    isReady: () => client.isReady(),
     config,
     deliveries,
     handle: createGithubHandler({
-      gateway: new DiscordGateway(client),
+      gateway: githubGateway,
+      effects: new GithubEffects(db, githubGateway),
       messages: new GithubMessageStore(db),
       links,
     }),
   });
+
+  client.on(Events.ClientReady, github.start);
+  client.on(Events.ShardResume, github.start);
 
   const server = startServer({
     port: env.port,
@@ -165,6 +172,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     log.info(`${signal} recebido, a encerrar.`);
+    github.stop();
     await server.stop();
     await github.idle();
     await client.destroy();

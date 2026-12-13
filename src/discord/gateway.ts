@@ -25,11 +25,13 @@ export interface OutgoingMessage {
 
 export interface PostGateway {
   /** Sends a new message and returns its ID. */
-  send(channelId: string, message: OutgoingMessage): Promise<string>;
+  send(channelId: string, message: OutgoingMessage, nonce?: string): Promise<string>;
+  /** Looks for a positive match in the bot's own messages. */
+  findEffect?(channelId: string, marker: string, targetId?: string): Promise<string | undefined>;
   /** Edits a message. Returns false if it no longer exists (deleted). */
   edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<boolean>;
   /** Replies to a message, without link previews; if it no longer exists, sends a plain message instead (failIfNotExists: false). */
-  reply(channelId: string, messageId: string, message: OutgoingMessage): Promise<string>;
+  reply(channelId: string, messageId: string, message: OutgoingMessage, nonce?: string): Promise<string>;
 }
 
 function options(message: OutgoingMessage): MessageCreateOptions {
@@ -50,9 +52,26 @@ export class DiscordGateway implements PostGateway {
     return channel;
   }
 
-  async send(channelId: string, message: OutgoingMessage): Promise<string> {
-    const sent = await (await this.channel(channelId)).send(options(message));
+  async send(channelId: string, message: OutgoingMessage, nonce?: string): Promise<string> {
+    const sent = await (await this.channel(channelId)).send({ ...options(message), nonce, enforceNonce: nonce === undefined ? undefined : true });
     return sent.id;
+  }
+
+  async findEffect(channelId: string, marker: string, targetId?: string): Promise<string | undefined> {
+    const channel = await this.channel(channelId);
+    const authorId = this.client.user?.id;
+    const matches = (message: { author: { id: string }; content: string; embeds: readonly { footer: { text: string } | null }[] }) =>
+      authorId !== undefined && message.author.id === authorId &&
+      (message.content.endsWith(`\n[github:${marker}]`) ||
+        message.embeds.some(embed => embed.footer?.text.endsWith(` · github:${marker}`)));
+
+    if (targetId) {
+      const message = await channel.messages.fetch({ message: targetId, force: true, cache: false });
+      return matches(message) ? message.id : undefined;
+    }
+    const messages = await channel.messages.fetch({ limit: 100, cache: false });
+    const candidates = messages.filter(matches);
+    return candidates.size === 1 ? candidates.first()!.id : undefined;
   }
 
   async edit(channelId: string, messageId: string, message: OutgoingMessage): Promise<boolean> {
@@ -67,9 +86,11 @@ export class DiscordGateway implements PostGateway {
     }
   }
 
-  async reply(channelId: string, messageId: string, message: OutgoingMessage): Promise<string> {
+  async reply(channelId: string, messageId: string, message: OutgoingMessage, nonce?: string): Promise<string> {
     const sent = await (await this.channel(channelId)).send({
       ...options(message),
+      nonce,
+      enforceNonce: nonce === undefined ? undefined : true,
       reply: { messageReference: messageId, failIfNotExists: false },
       // Replies are short texts with profile links: no link previews under them.
       flags: MessageFlags.SuppressEmbeds,

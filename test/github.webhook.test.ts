@@ -25,16 +25,16 @@ describe("signature", () => {
 });
 
 describe("DeliveryStore", () => {
-  test("claims once, releases on failure and purges after 7 days", () => {
+  test("keeps unfinished work and purges successful IDs after 7 days", () => {
     const store = new DeliveryStore(openDatabase(":memory:"));
-    expect(store.claim("a", 0)).toBe(true);
-    expect(store.claim("a", 0)).toBe(false);
-    store.release("a");
-    expect(store.claim("a", 0)).toBe(true);
-    store.complete("a");
+    expect(store.accept("a", "issues", "{}", 0)).toBe(true);
+    expect(store.accept("a", "issues", "{}", 0)).toBe(false);
+    store.fail("a");
+    expect(store.accept("a", "issues", "{}", 0)).toBe(true);
+    store.complete("a", 0);
     expect(store.status("a")).toBe("done");
 
-    expect(store.claim("b", DELIVERY_RETENTION_MS)).toBe(true);
+    expect(store.accept("b", "issues", "{}", 0)).toBe(true);
     expect(store.purge(DELIVERY_RETENTION_MS + 1)).toBe(1);
     expect(store.status("a")).toBeUndefined();
     expect(store.status("b")).toBe("processing");
@@ -68,11 +68,13 @@ describe("POST /webhooks/github", () => {
         received.push(event);
       },
     });
+    webhook.start();
     server = startServer({ port: 0, health: () => ({ discord: "ready" }), routes: webhook.routes });
   });
 
   afterEach(async () => {
     await server.stop(true);
+    await webhook.idle();
     db.close();
   });
 
@@ -104,6 +106,17 @@ describe("POST /webhooks/github", () => {
     expect(deliveries.status("d-1")).toBe("done");
   });
 
+  test("persistence failure returns 503 and leaves the delivery available for Redeliver", async () => {
+    db.run("CREATE TRIGGER reject_delivery BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT, 'test'); END");
+    expect((await send(PR_OPENED)).status).toBe(503);
+    expect(deliveries.status("d-1")).toBeUndefined();
+    expect(received).toHaveLength(0);
+    db.run("DROP TRIGGER reject_delivery");
+    expect((await send(PR_OPENED)).status).toBe(202);
+    await webhook.idle();
+    expect(received).toHaveLength(1);
+  });
+
   test("repeated delivery is processed only once", async () => {
     await send(PR_OPENED);
     await send(PR_OPENED);
@@ -118,7 +131,7 @@ describe("POST /webhooks/github", () => {
     expect((await send(PR_OPENED)).status).toBe(202);
     await webhook.idle();
     expect(received).toHaveLength(0);
-    expect(deliveries.status("d-1")).toBeUndefined();
+    expect(deliveries.status("d-1")).toBe("processing");
 
     await send(PR_OPENED); // GitHub's Redeliver reuses the delivery ID
     await webhook.idle();

@@ -3,6 +3,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { deliveryEntityKey } from "./github/entityKey.ts";
 
 /**
  * Ordered migrations. Never edit or reorder an applied one: append a new entry instead.
@@ -65,6 +66,34 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX IF NOT EXISTS oauth_states_expires_at ON oauth_states (expires_at);
   `,
+  // 2: persist accepted webhook deliveries and keep failed work available for Redeliver.
+  `
+  ALTER TABLE deliveries ADD COLUMN event TEXT;
+  ALTER TABLE deliveries ADD COLUMN payload TEXT;
+  ALTER TABLE deliveries ADD COLUMN failed INTEGER NOT NULL DEFAULT 0 CHECK (failed IN (0, 1));
+  CREATE INDEX deliveries_pending ON deliveries (failed) WHERE status = 'processing' AND payload IS NOT NULL;
+  `,
+  // 3: journal each Discord effect independently of the delivery payload.
+  `
+  CREATE TABLE github_discord_effects (
+    delivery_id TEXT NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE,
+    operation TEXT NOT NULL CHECK (operation IN ('create', 'edit', 'reply')),
+    marker TEXT NOT NULL UNIQUE,
+    channel_id TEXT NOT NULL,
+    target_id TEXT,
+    state TEXT NOT NULL CHECK (state IN ('attempted', 'confirmed', 'target_missing', 'indeterminate')),
+    remote_id TEXT,
+    reason TEXT,
+    attempted_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (delivery_id, operation)
+  );
+  `,
+  // 4: backfill ordering keys for queued deliveries that still have a payload.
+  `
+  ALTER TABLE deliveries ADD COLUMN entity_key TEXT;
+  CREATE INDEX deliveries_processing_entity ON deliveries (entity_key) WHERE status = 'processing';
+  `,
 ];
 
 export function schemaVersion(db: Database): number {
@@ -77,6 +106,15 @@ export function migrate(db: Database): void {
     const sql = MIGRATIONS[version - 1]!;
     db.transaction(() => {
       db.run(sql);
+      if (version === 4) {
+        const queued = db.query<{ id: string; event: string; payload: string }, []>(
+          "SELECT id, event, payload FROM deliveries WHERE status = 'processing' AND payload IS NOT NULL",
+        );
+        const setKey = db.query("UPDATE deliveries SET entity_key = ? WHERE id = ?");
+        for (const { id, event, payload } of queued.iterate()) {
+          setKey.run(deliveryEntityKey(event, payload), id);
+        }
+      }
       db.run(`PRAGMA user_version = ${version}`);
     })();
   }
@@ -87,6 +125,7 @@ export function openDatabase(path: string): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true, strict: true });
   db.run("PRAGMA journal_mode = WAL");
+  db.run("PRAGMA synchronous = FULL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run("PRAGMA foreign_keys = ON");
   migrate(db);

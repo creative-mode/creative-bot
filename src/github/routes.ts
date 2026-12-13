@@ -26,10 +26,13 @@ export interface GithubWebhookOptions {
   config: Config;
   deliveries: DeliveryStore;
   handle: GithubEventHandler;
+  isReady?: () => boolean;
 }
 
 export interface GithubWebhook {
   routes: Routes;
+  start(): void;
+  stop(): void;
   /** Resolves when every delivery being processed in the background has finished (tests, shutdown). */
   idle(): Promise<void>;
 }
@@ -47,17 +50,45 @@ function repositoryName(payload: Record<string, unknown>): string | undefined {
   return typeof fullName === "string" ? fullName : undefined;
 }
 
-export function createGithubWebhook({ secret, config, deliveries, handle }: GithubWebhookOptions): GithubWebhook {
-  const pending = new Set<Promise<void>>();
+// One worker per database. FIFO follows acceptance order, including equal timestamps.
+export function createGithubWebhook({ secret, config, deliveries, handle, isReady = () => true }: GithubWebhookOptions): GithubWebhook {
+  let started = false;
+  let wakeup = false;
+  let job: Promise<void> | undefined;
 
-  const run = async (event: GithubEvent) => {
-    try {
-      await handle(event);
-      deliveries.complete(event.deliveryId);
-    } catch (error) {
-      deliveries.release(event.deliveryId);
-      log.error(`GitHub: falha ao processar a entrega ${event.deliveryId} (${event.name}); fica disponível para Redeliver.`, error);
+  const drain = async () => {
+    while (started && isReady()) {
+      const delivery = deliveries.next();
+      if (!delivery) return;
+      const { id, event, payload: body } = delivery;
+      try {
+        const payload = JSON.parse(body) as Record<string, unknown>;
+        const repo = repositoryName(payload);
+        const product = repo ? productByRepo(config, repo) : undefined;
+        if (!isHandled(event) || !product) throw new Error("Stored delivery cannot be routed");
+        await handle({ name: event, deliveryId: id, payload, product });
+      } catch {
+        deliveries.fail(id);
+        log.error(`GitHub: falha na entrega ${id}; requer Redeliver.`);
+        continue;
+      }
+      deliveries.complete(id);
     }
+  };
+
+  const startDrain = () => {
+    if (!started || !isReady()) return;
+    if (job) {
+      wakeup = true;
+      return;
+    }
+    wakeup = false;
+    job = Promise.resolve().then(drain).catch(() => {
+      log.error("GitHub: falha SQLite na fila de entregas.");
+    }).finally(() => {
+      job = undefined;
+      if (wakeup) startDrain();
+    });
   };
 
   const receive = async (req: Request): Promise<Response> => {
@@ -90,18 +121,26 @@ export function createGithubWebhook({ secret, config, deliveries, handle }: Gith
       return text(202, "Ignored repository");
     }
 
-    if (!deliveries.claim(deliveryId)) return text(202, "Duplicate delivery");
-
-    const job = run({ name, deliveryId, payload, product });
-    pending.add(job);
-    void job.finally(() => pending.delete(job));
-    return text(202, "Accepted");
+    let accepted: boolean;
+    try {
+      accepted = deliveries.accept(deliveryId, name, body);
+    } catch {
+      log.error("GitHub: falha ao guardar entrega no SQLite.");
+      return text(503, "Delivery unavailable");
+    }
+    startDrain();
+    return text(202, accepted ? "Accepted" : "Duplicate delivery");
   };
 
   return {
     routes: { [WEBHOOK_PATH]: { POST: receive } },
-    idle: async () => {
-      while (pending.size > 0) await Promise.all(pending);
+    start: () => {
+      started = true;
+      const legacy = deliveries.countLegacy();
+      if (legacy > 0) log.warn(`GitHub: ${legacy} entregas antigas sem payload requerem Redeliver.`);
+      startDrain();
     },
+    stop: () => { started = false; },
+    idle: async () => { while (job) await job; },
   };
 }
